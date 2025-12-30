@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Mood Tracker with User Recognition</title>
+    <script src="https://cdn.jsdelivr.net/npm/face-api.js@0.22.2/dist/face-api.min.js"></script>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            background-color: #f0f8ff;
+            margin: 0;
+            padding: 0;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+        }
+
+        .tracker-container {
+            background: white;
+            border-radius: 10px;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+            width: 400px;
+            padding: 20px;
+            text-align: center;
+        }
+
+        .tracker-container h1 {
+            font-size: 1.5em;
+            margin-bottom: 20px;
+            color: #333;
+        }
+
+        .camera-container {
+            margin-bottom: 20px;
+        }
+
+        #video {
+            width: 100%;
+            border-radius: 10px;
+            margin-bottom: 10px;
+        }
+
+        .mood-log {
+            max-height: 200px;
+            overflow-y: auto;
+            border-top: 1px solid #ccc;
+            padding-top: 10px;
+            text-align: left;
+        }
+
+        .mood-log div {
+            margin-bottom: 10px;
+        }
+
+        .timestamp {
+            font-size: 0.8em;
+            color: #666;
+        }
+
+        button {
+            background-color: #007bff;
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 5px;
+            cursor: pointer;
+            font-size: 1em;
+            margin-top: 10px;
+        }
+
+        button:hover {
+            background-color: #0056b3;
+        }
+    </style>
+</head>
+<body>
+    <div class="tracker-container">
+        <h1>Mood Tracker</h1>
+        <div class="camera-container">
+            <video id="video" autoplay></video>
+            <button onclick="captureMood()">Capture Mood</button>
+        </div>
+        <div class="mood-log" id="moodLog">
+            <!-- Mood log entries will appear here -->
+        </div>
+    </div>
+
+    <script>
+        const video = document.getElementById('video');
+        const savedUsers = {}; // Object to store user data (name, face descriptor)
+
+        async function loadModels() {
+            try {
+                if (typeof faceapi === 'undefined') {
+                    throw new Error('FaceAPI library failed to load.');
+                }
+
+                // Load models from the "models" folder
+                await faceapi.nets.tinyFaceDetector.loadFromUri('./models');
+                await faceapi.nets.faceLandmark68Net.loadFromUri('./models');
+                await faceapi.nets.faceRecognitionNet.loadFromUri('./models');
+                await faceapi.nets.faceExpressionNet.loadFromUri('./models');
+                console.log('FaceAPI models loaded successfully.');
+                startVideo();
+            } catch (error) {
+                console.error('Error loading models:', error);
+                alert('Error loading FaceAPI models. Please ensure the weights are in the correct folder.');
+            }
+        }
+
+        function startVideo() {
+            navigator.mediaDevices.getUserMedia({ video: true })
+                .then(stream => {
+                    video.srcObject = stream;
+                })
+                .catch(error => {
+                    console.error('Error accessing the camera:', error);
+                    alert('Unable to access the camera. Please check your device settings.');
+                });
+        }
+
+        function mapMood(expressions) {
+            const moodScores = {
+                Happy: expressions.happy * 1.5,
+                Sad: expressions.sad,
+                Angry: expressions.angry * 1.2,
+                Surprised: expressions.surprised * 0.8,
+                Calm: expressions.neutral,
+                Annoyed: expressions.disgusted * 1.2,
+                Fearful: expressions.fearful * 1.3,
+            };
+
+            let maxScore = -1;
+            let detectedMood = 'Undefined';
+
+            for (const [mood, score] of Object.entries(moodScores)) {
+                if (score > maxScore) {
+                    maxScore = score;
+                    detectedMood = mood;
+                }
+            }
+
+            return detectedMood;
+        }
+
+        async function captureMood() {
+            try {
+                if (!faceapi.nets.tinyFaceDetector.isLoaded || !faceapi.nets.faceExpressionNet.isLoaded) {
+                    alert('Models are not loaded yet. Please wait and try again.');
+                    return;
+                }
+
+                const detections = await faceapi.detectAllFaces(video, new faceapi.TinyFaceDetectorOptions({ minConfidence: 0.5 })).withFaceLandmarks().withFaceDescriptors().withFaceExpressions();
+
+                if (detections.length > 0) {
+                    const largestFace = detections.reduce((prev, current) => (current.detection.box.area > prev.detection.box.area ? current : prev));
+                    const expressions = largestFace.expressions;
+                    const mood = mapMood(expressions);
+                    const timestamp = new Date().toLocaleString();
+
+                    const moodLog = document.getElementById('moodLog');
+                    const moodEntry = document.createElement('div');
+                    moodEntry.innerHTML = `<strong>${mood}</strong> <span class="timestamp">(${timestamp})</span>`;
+
+                    moodLog.prepend(moodEntry);
+
+                    // Save user if new
+                    const faceDescriptor = largestFace.descriptor;
+                    const userName = identifyOrAddUser(faceDescriptor);
+
+                    alert(`Hello, ${userName}! Your mood is ${mood}.`);
+                } else {
+                    alert('No face detected. Please ensure your face is visible.');
+                }
+            } catch (error) {
+                console.error('Error detecting mood:', error);
+                alert('Error detecting mood. Please try again.');
+            }
+        }
+
+        function identifyOrAddUser(descriptor) {
+            for (const [name, savedDescriptor] of Object.entries(savedUsers)) {
+                const distance = faceapi.euclideanDistance(descriptor, savedDescriptor);
+                if (distance < 0.6) { // Threshold for recognizing the face
+                    return name;
+                }
+            }
+
+            const userName = prompt('New user detected! Please enter your name:');
+            if (userName) {
+                savedUsers[userName] = descriptor;
+                return userName;
+            }
+
+            return 'Guest';
+        }
+
+        loadModels();
+    </script>
+</body>
+</html>
